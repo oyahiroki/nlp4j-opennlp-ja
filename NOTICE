@@ -1,0 +1,7 @@
+NLP4J OpenNLP Japanese
+Copyright 2026 Hiroki Oya
+
+This project integrates Apache OpenNLP, UniDic CWJ 3.1.1 and dependency
+models trained on UD Japanese-GSD. Dictionary and model resources are obtained
+through their respective dependencies and retain their own licenses.
+See README.md for provenance and license links.
