@@ -80,6 +80,11 @@
 			<plugin>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<version>3.5.2</version>
+				<configuration>
+					<systemPropertyVariables>
+						<opennlp.max.matrix.cells>240452888</opennlp.max.matrix.cells>
+					</systemPropertyVariables>
+				</configuration>
 			</plugin>
 			<plugin>
 				<artifactId>maven-jar-plugin</artifactId>
