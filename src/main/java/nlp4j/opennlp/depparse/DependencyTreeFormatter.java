@@ -66,7 +66,17 @@ public final class DependencyTreeFormatter {
 	 * @return an indented XML fragment with a sentence root element
 	 */
 	public static String toXml(DependencySample sample, String originalText) {
+		return toXml(sample, originalText, null);
+	}
+
+	/**
+	 * Export XML with optional lemmas in the original token order.
+	 * Pass null for lemmas when lexical forms are unavailable.
+	 */
+	public static String toXml(DependencySample sample, String originalText, String[] lemmas) {
 		var data = new TreeData(sample);
+		if (lemmas != null && lemmas.length != data.tokens.length)
+			throw new IllegalArgumentException("Mismatched lemma count");
 		var out = new StringBuilder("<sentence");
 		if (originalText != null)
 			attribute(out, "text", originalText);
@@ -85,6 +95,8 @@ public final class DependencyTreeFormatter {
 			out.append("<token");
 			attribute(out, "id", Integer.toString(index + 1));
 			attribute(out, "surface", data.tokens[index]);
+			if (lemmas != null)
+				attribute(out, "lemma", Objects.requireNonNull(lemmas[index], "lemma"));
 			attribute(out, "upos", data.tags[index]);
 			attribute(out, "relation", data.tree.relationOf(index));
 

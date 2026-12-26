@@ -1,5 +1,48 @@
 # Verification results
 
+## Numeric token post-processing and XML lemma update
+
+Test environment: Linux, OpenJDK 21.0.13.1, Eclipse Java Compiler (ECJ) 3.40.0
+with Java 21 compliance, JUnit Platform Console Standalone 1.11.4.
+The published dependency JARs specified by the Maven project were retrieved
+from Maven Central, including OpenNLP 3.0.1, the UniDic adapter 0.4.0.0,
+NLP4J Dictionary 0.1.0.0 and the Japanese-GSD model 0.1.0.0.
+
+All main and test Java sources (including runnable examples) compiled.
+The default test suite was executed with
+`-Dopennlp.max.matrix.cells=240452888`.
+
+```text
+Tests found: 30
+Tests started: 28
+Tests successful: 28
+Tests failed: 0
+Tests skipped: 2
+```
+
+Eight additional tests cover adjacent numeric runs, fullwidth and mixed-width
+digits, leading zeros, whitespace and punctuation boundaries, XPOS agreement,
+empty and single tokens, opt-in and opt-out, morphology-only processing,
+parser alignment, original offsets, CoNLL-U/tree/XML/Document consistency,
+and inference with the published GSD parser. The existing user-dictionary
+alias test now also verifies numeric merging together with canonical
+alias lemmas and original offsets. Existing XML formatter tests verify lemma
+escaping and count validation.
+
+Maven 3.9.11 was available for an attempted `mvn test`, but its network
+connection to Maven Central failed in this environment. Compilation and
+JUnit execution therefore used the downloaded JARs directly, not Maven.
+No Maven packaging, signing, deployment, or full UniDic integration run was
+performed for this revision. The two full-dictionary tests were skipped
+by their normal system-property condition; they have been extended to
+exercise numeric merging with actual UniDic on the user's machine.
+Run `mvn test -Dunidic.integration=true` with the installed UniDic dictionary
+for that verification. Dependency accuracy improvement has not been measured.
+
+---
+
+## Historical verification (before the numeric update)
+
 Test environment: Linux, OpenJDK 21.0.13.1, Maven 3.9.11.
 Dependencies resolved from Maven Central.
 

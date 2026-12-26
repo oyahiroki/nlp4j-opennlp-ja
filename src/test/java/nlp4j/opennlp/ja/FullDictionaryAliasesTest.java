@@ -17,6 +17,7 @@ class FullDictionaryAliasesTest {
         var analyzer = JapaneseAnalyzer.builder()
                 .addDictionary(Dictionary.load(Path.of("examples/aliases.jsonl")))
                 .expandAliases(true)
+                .mergeNumericTokens(true)
                 .build();
         for (String surface : List.of("日本IBM", "日本アイ・ビー・エム", "日本アイビーエム", "日本ＩＢＭ")) {
             var result = analyzer.analyze(surface + "が発表した。");
@@ -26,7 +27,15 @@ class FullDictionaryAliasesTest {
             assertEquals(surface.length(), result.morphemes().getFirst().span().getEnd());
             assertEquals(surface, result.dependencySample().orElseThrow().getTokens()[0]);
             assertTrue(result.hasDependencyTree());
+            assertTrue(result.toXml().contains("surface=\"" + surface + "\" lemma=\"日本IBM\""));
             System.out.print(result.toConllu());
         }
+        var numeric = analyzer.analyze("私は３０年間日本アイ・ビー・エムで仕事をしています。");
+        assertTrue(numeric.analysisTokens().stream().anyMatch(t -> t.surface().equals("３０") && t.upos().equals("NUM")));
+        assertTrue(numeric.analysisTokens().stream().anyMatch(t -> t.surface().equals("日本アイ・ビー・エム")
+                && t.lemma().equals("日本IBM") && t.upos().equals("PROPN")));
+        assertEquals(numeric.analysisTokens().size(), numeric.dependencyTree().size());
+        System.out.print(numeric.toConllu());
+        System.out.print(numeric.toXml());
     }
 }

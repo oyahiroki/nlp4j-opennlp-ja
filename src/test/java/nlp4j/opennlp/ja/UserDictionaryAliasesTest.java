@@ -94,6 +94,8 @@ class UserDictionaryAliasesTest {
         Files.writeString(dir.resolve("char.def"), "DEFAULT 0 1 0\n");
         Files.writeString(dir.resolve("unk.def"), "DEFAULT,0,0,10000,未知語\n");
         Files.writeString(dir.resolve("lex.csv"), """
+                ３,0,0,100,名詞,数詞,*,*,*,*,サン,三
+                ０,0,0,100,名詞,数詞,*,*,*,*,ゼロ,零
                 が,0,0,100,助詞,格助詞,*,*,*,*,ガ,が
                 発表,0,0,100,名詞,普通名詞,サ変可能,*,*,*,ハッピョウ,発表
                 した,0,0,100,動詞,一般,*,*,*,*,シタ,する
@@ -104,7 +106,7 @@ class UserDictionaryAliasesTest {
                 .additionalProperty("unidic", Map.of("leftId", 0, "rightId", 0)).build();
         JapaneseAnalyzer.builder().addEntry(entry).expandAliases(true).buildUserDictionary()
                 .writeCsv(dir.resolve("user.csv"));
-        var analyzer = JapaneseAnalyzer.builder().tokenizer(new LatticeTokenizer(MecabDictionary.load(dir))).build();
+        var analyzer = JapaneseAnalyzer.builder().tokenizer(new LatticeTokenizer(MecabDictionary.load(dir))).mergeNumericTokens(true).build();
 
         for (String surface : List.of(CANONICAL, ALIAS)) {
             var result = analyzer.analyze(surface + "が発表した。");
@@ -115,8 +117,17 @@ class UserDictionaryAliasesTest {
             assertEquals(surface.length(), result.morphemes().getFirst().span().getEnd());
             assertEquals(surface, result.dependencySample().orElseThrow().getTokens()[0]);
             assertTrue(result.toConllu().contains("1\t" + surface + "\t" + CANONICAL + "\tPROPN"));
-            assertTrue(result.toXml().contains(surface));
+            assertTrue(result.toXml().contains("surface=\"" + surface + "\" lemma=\"" + CANONICAL + "\""));
             assertEquals("する", result.lemma(3));
         }
+        var numeric = analyzer.analyze("３０" + ALIAS + "が発表した。");
+        assertEquals("３０", numeric.tokens()[0]);
+        assertEquals("30", numeric.lemma(0));
+        assertEquals(ALIAS, numeric.tokens()[1]);
+        assertEquals(CANONICAL, numeric.lemma(1));
+        assertEquals("PROPN", numeric.tags()[1]);
+        assertEquals(2, numeric.absoluteSpan(1).getStart());
+        assertEquals(numeric.tokens().length + 1, numeric.rawMorphemes().size());
+        assertEquals(numeric.tokens().length, numeric.dependencyTree().size());
     }
 }

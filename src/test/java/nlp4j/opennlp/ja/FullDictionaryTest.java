@@ -24,13 +24,13 @@ class FullDictionaryTest {
             users.writeCsv(out);
             assertArrayEquals(expected, out.toByteArray());
         }
-        var analyzer = JapaneseAnalyzer.builder().userDictionary(jsonl).build();
+        var analyzer = JapaneseAnalyzer.builder().userDictionary(jsonl).mergeNumericTokens(true).build();
         var r = analyzer.analyze("自然言語処理で米騒動を調べる。");
         assertArrayEquals(new String[]{"自然言語処理","で","米騒動","を","調べる","。"}, r.tokens());
         assertEquals(r.morphemes().size(), r.dependencyTree().size());
         System.out.print(r.toConllu());
         assertTrue(r.toTree().contains("米騒動 [NOUN] (obj)"));
-        assertTrue(r.toXml().contains("surface=\"米騒動\" upos=\"NOUN\" relation=\"obj\""));
+        assertTrue(r.toXml().contains("surface=\"米騒動\" lemma=\"米騒動\" upos=\"NOUN\" relation=\"obj\""));
         System.out.println("Tree:");
         System.out.print(r.toTree());
         System.out.println("XML:");
@@ -39,5 +39,13 @@ class FullDictionaryTest {
         assertArrayEquals(new String[]{"私","は","本","を","読み","ます","。"}, plain.tokens());
         assertTrue(plain.hasDependencyTree());
         System.out.print(plain.toConllu());
+        for (String text : java.util.List.of("100年前に作られた道具。", "私は３０年間仕事をしています。")) {
+            var numeric = analyzer.analyze(text);
+            String expectedNumber = text.startsWith("100") ? "100" : "３０";
+            assertTrue(numeric.analysisTokens().stream()
+                    .anyMatch(t -> t.surface().equals(expectedNumber) && t.upos().equals("NUM")));
+            assertEquals(numeric.analysisTokens().size(), numeric.dependencyTree().size());
+            System.out.print(numeric.toConllu());
+        }
     }
 }

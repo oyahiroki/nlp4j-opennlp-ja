@@ -20,6 +20,8 @@ import nlp4j.dictionary.ja.unidic.Unidic;
 import nlp4j.dictionary.ja.unidic.UnidicUposMapper;
 import nlp4j.dictionary.ja.unidic.UnidicUserDictionary;
 import nlp4j.model.ja.dependency.gsd.JapaneseGsdModel;
+import nlp4j.tokenize.Token;
+import nlp4j.tokenize.postprocess.NumericTokenMerger;
 import opennlp.tools.depparse.DependencyParser;
 import opennlp.tools.depparse.DependencyTree;
 import opennlp.tools.tokenize.lattice.LatticeTokenizer;
@@ -32,18 +34,21 @@ public final class JapaneseAnalyzer {
 	private final LatticeTokenizer tokenizer;
 	private final UnidicUposMapper mapper;
 	private final DependencyParser parser;
+	private final boolean mergeNumericTokens;
 
-	private JapaneseAnalyzer(LatticeTokenizer tokenizer, UnidicUposMapper mapper, DependencyParser parser) {
+	private JapaneseAnalyzer(LatticeTokenizer tokenizer, UnidicUposMapper mapper, DependencyParser parser,
+			boolean mergeNumericTokens) {
 		this.tokenizer = tokenizer;
 		this.mapper = mapper;
 		this.parser = parser;
+		this.mergeNumericTokens = mergeNumericTokens;
 	}
 
 	public static Builder builder() {
 		return new Builder();
 	}
 
-	/** Analyzes one sentence, preserving the tokenizer's exact token order. */
+	/** Analyzes one sentence, optionally merging adjacent numeric tokens before parsing. */
 	public synchronized JapaneseAnalysisResult analyze(String sentence) {
 		return analyzeSentence(Objects.requireNonNull(sentence), 0);
 	}
@@ -71,17 +76,21 @@ public final class JapaneseAnalyzer {
 	private JapaneseAnalysisResult analyzeSentence(String sentence, int startOffset) {
 		List<Morpheme> morphemes = tokenizer.analyze(sentence);
 		String[] tags = mapper.map(morphemes, Morpheme::features);
+		List<Token> rawTokens = JapaneseAnalysisResult.toTokens(morphemes, List.of(tags));
+		List<Token> tokens = mergeNumericTokens ? new NumericTokenMerger().process(rawTokens) : rawTokens;
 		DependencyTree tree = null;
-		if (parser != null && !morphemes.isEmpty()) {
-			String[] words = morphemes.stream().map(Morpheme::surface).toArray(String[]::new);
-			tree = parser.parse(words, tags.clone());
+		if (parser != null && !tokens.isEmpty()) {
+			String[] words = tokens.stream().map(Token::surface).toArray(String[]::new);
+			String[] parserTags = tokens.stream().map(Token::upos).toArray(String[]::new);
+			tree = parser.parse(words, parserTags);
 		}
-		return new JapaneseAnalysisResult(sentence, startOffset, morphemes, List.of(tags), tree);
+		return new JapaneseAnalysisResult(sentence, startOffset, morphemes, rawTokens, tokens, tree);
 	}
 
 	/** Instances are configured before loading the dictionary and model. */
 	public static final class Builder {
 		private boolean dependencyParsing = true;
+		private boolean mergeNumericTokens;
 		private boolean installIfMissing;
 		private SahenPolicy sahenPolicy = SahenPolicy.AUTO;
 		private UnidicUserDictionary users;
@@ -94,6 +103,15 @@ public final class JapaneseAnalyzer {
 
 		public Builder dependencyParsing(boolean enabled) {
 			dependencyParsing = enabled;
+			return this;
+		}
+
+		/**
+		 * Merge contiguous ASCII/fullwidth digit tokens tagged NUM before dependency
+		 * parsing. Also applies in morphology-only mode. Disabled by default.
+		 */
+		public Builder mergeNumericTokens(boolean enabled) {
+			mergeNumericTokens = enabled;
 			return this;
 		}
 
@@ -224,7 +242,8 @@ public final class JapaneseAnalyzer {
 			}
 			DependencyParser selected = dependencyParsing ? (parser == null ? JapaneseGsdModel.createParser() : parser)
 					: null;
-			return new JapaneseAnalyzer(loaded, UnidicUposMapper.builder().sahenPolicy(sahenPolicy).build(), selected);
+			return new JapaneseAnalyzer(loaded, UnidicUposMapper.builder().sahenPolicy(sahenPolicy).build(), selected,
+					mergeNumericTokens);
 		}
 	}
 }

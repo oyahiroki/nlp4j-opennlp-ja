@@ -9,6 +9,7 @@ using Apache OpenNLP, UniDic CWJ 3.1.1 and the trained UD Japanese-GSD model.
 - User-defined terms from Java, native MeCab-compatible CSV or NLP4J JSONL.
 - Canonical spellings and aliases using reusable NLP4J Dictionary and DictionaryEntry objects.
 - UniDic POS to Universal POS mapping with configurable sahen policy.
+- Optional numeric token merging before dependency parsing.
 - Dependency parsing with the feedforward model trained on UD Japanese-GSD.
 - Native OpenNLP Morpheme, DependencyTree, DependencySample and Document APIs.
 - CoNLL-U export, console tree and nested XML output.
@@ -20,19 +21,22 @@ flowchart TD
     C[UniDic CWJ] --> B
     D[NLP4J Dictionary and aliases] --> U[UniDic user lexicon]
     U --> B
-    B --> E[Aligned morphemes and UPOS]
-    E --> F[OpenNLP DependencyParser]
+    B --> E[Raw morphemes and UPOS]
+    E --> P[Optional numeric token merging]
+    P --> F[OpenNLP DependencyParser]
     G[Model trained on UD Japanese-GSD] --> F
     F --> H[OpenNLP DependencyTree]
     E --> I[Analysis result]
+    P --> I
     H --> I
     I --> J[OpenNLP Document]
     I --> K[CoNLL-U]
 ```
 
-The analyzer passes the exact morpheme boundaries selected by the lattice to
-the dependency parser. It preserves the native OpenNLP types and UniDic
-feature lists. Conversion to NLP4J KeywordWithDependency and PatternMatcher
+By default the analyzer passes the exact morpheme boundaries selected by the
+lattice to the dependency parser. Optional numeric token merging adapts the
+parser input without changing the original UniDic morphemes, preserving
+native OpenNLP types and UniDic feature lists. Conversion to NLP4J KeywordWithDependency and PatternMatcher
 integration belong in a separate adapter; this library has no nlp4j-core dependency.
 
 ## Maven
@@ -100,10 +104,16 @@ var result = analyzer.analyze("私は本を読みます。");
 
 List<Morpheme> morphemes = result.morphemes();
 DependencyTree tree = result.dependencyTree();
-String[] tokens = result.tokens();
-String[] tags = result.tags();
-var sample = result.dependencySample().orElseThrow();
 System.out.print(result.toConllu());
+//# text = 私は本を読みます。
+//1	私	私-代名詞	PRON	代名詞	_	5	nsubj	_	SpaceAfter=No
+//2	は	は	ADP	助詞-係助詞	_	1	case	_	SpaceAfter=No
+//3	本	本	NOUN	名詞-普通名詞-一般	_	5	obj	_	SpaceAfter=No
+//4	を	を	ADP	助詞-格助詞	_	3	case	_	SpaceAfter=No
+//5	読み	読む	VERB	動詞-一般	_	0	root	_	SpaceAfter=No
+//6	ます	ます	AUX	助動詞	_	5	aux	_	SpaceAfter=No
+//7	。	。	PUNCT	補助記号-句点	_	5	punct	_	_
+
 ```
 
 The feedforward GSD model is the default. To select the other bundled model:
@@ -118,6 +128,59 @@ For morphology only, use `JapaneseAnalyzer.builder().dependencyParsing(false).bu
 No parser is loaded. The dependencyTree is null and dependencySample is empty.
 Blank input produces no tokens and no tree. CoNLL-U-style export of morphology-only
 results uses underscores for unavailable HEAD and DEPREL.
+
+## Numeric token post-processing
+
+UniDic may return an Arabic numeral as several short-unit morphemes,
+for example `1` and `00` in `100年`, or `３` and `０` in `３０年間`.
+The GSD parser can instead receive a single numeric token when this option
+is enabled.
+
+```java
+var analyzer = JapaneseAnalyzer.builder()
+        .mergeNumericTokens(true)
+        .build();
+
+var result = analyzer.analyze("100年前に作られた道具。");
+System.out.println(result.rawTokens());       // Original token boundaries
+System.out.println(result.analysisTokens());  // Parser input
+System.out.print(result.toConllu());
+```
+
+The rule is deliberately narrow: combine consecutive tokens only if each is
+tagged `NUM`, each consists exclusively of ASCII or fullwidth digits, and
+their source spans touch. A merged token retains the exact surface and
+combined offsets; its lemma uses ASCII digits (leading zeros are preserved).
+Already intact numbers and all other tokens are unchanged. A merged token
+inherits XPOS when all constituent XPOS tags agree, otherwise uses `_`.
+
+| Original tokens | Analysis tokens | Merged lemma |
+| --- | --- | --- |
+| 1 / 00 | 100 | 100 |
+| ３ / ０ | ３０ | 30 |
+| ０ / 0 / １ | ０0１ | 001 |
+| 3 / (space) / 0 | 3 / 0 | Not merged |
+| 3 / . / 5 | 3 / . / 5 | Not merged |
+| 三 / 十 | 三 / 十 | Not merged |
+| ３ / ０ / 年 | ３０ / 年 | 30 |
+
+This option defaults to false and also works with `dependencyParsing(false)`.
+It runs **after** UPOS mapping and **before** dependency parsing, without
+modifying the source string, dictionary, or native lattice morpheme features.
+Parser input, result token IDs, UPOS, lemmas, offsets and all dependency
+output formats refer to the same post-processed sequence.
+
+When merging is enabled, `morphemes()` (also `rawMorphemes()`) and
+`rawTokens()` may be longer than `analysisTokens()`. Use `analysisTokens()`
+when iterating by dependency tree indices. No synthetic native morpheme
+features are generated. Decimal separators, signs, counters and kanji
+numerals are outside the scope of this rule. Merging reflects a tokenization
+choice, not a guarantee of improved dependency accuracy.
+
+The lightweight `nlp4j.tokenize.Token`, `TokenPostProcessor` and
+`NumericTokenMerger` (the last two in `nlp4j.tokenize.postprocess`) have
+no OpenNLP or UniDic dependencies, so the rule can be reused by other
+analysis pipelines. No XML/JSON rule language is needed for this feature.
 
 ## User dictionaries
 
@@ -230,7 +293,7 @@ var analyzer = JapaneseAnalyzer.builder()
 The API uses the existing UniDic adapter's alias expansion. Each registered
 spelling has the same lemma (the explicit lemma, or the entry's canonical
 surface when no lemma is specified). The original surface, UTF-16 offsets and
-dependency parser input remain unchanged.
+dependency parser input for the registered spelling remain unchanged.
 
 | Surface | Lemma |
 | --- | --- |
@@ -267,22 +330,26 @@ sentence BreakIterator and returns a list of sentence results. Its segmentation
 is a baseline, especially for quotations, abbreviations and mixed-language text.
 Provide sentence boundaries yourself when more control is needed.
 
-- `morphemes()` retains native features, unknown flags, and sentence-local spans.
-- `upos()` is the aligned immutable UPOS list.
-- `lemma(i)` and `lemmas()` expose UniDic lemmas, including canonical spellings
-  of registered aliases. An unavailable lemma is returned as `_`.
+- `morphemes()` and `rawMorphemes()` retain native features, unknown flags, and sentence-local spans.
+- `rawTokens()` exposes original tokens with mapped UPOS; `analysisTokens()` exposes the post-processed sequence.
+- `upos()` is the immutable UPOS list aligned with `analysisTokens()`.
+- `lemma(i)` and `lemmas()` expose lemmas, including canonical spellings
+  of registered aliases and ASCII digits for merged numbers. An unavailable
+  lemma is returned as `_`.
 - `dependencyTree()` is the native OpenNLP tree. Token and head indices are
   zero-based, with -1 for the root head.
 - `dependencySample()` returns an Optional containing the native sample when parsed.
 - `startOffset()` and `absoluteSpan(i)` locate tokens in the original text.
   Offsets are Java UTF-16 code units.
 - `toConllu()` converts indices to one-based IDs and head 0 for the root.
-  The lemma is taken from UniDic feature index 7 without normalization.
+  The lemma is taken from UniDic feature index 7 for unchanged tokens; merged
+  numeric tokens use the ASCII digit string.
   Morphological FEATS and enhanced dependencies are not inferred.
 - `toDocument()` creates a native sentence-local OpenNLP Document with standard
   SENTENCES, TOKENS and POS_TAGS layers, plus `JapaneseLayers.MORPHEMES`
-  and `JapaneseLayers.DEPENDENCIES` when a tree is available.
-  POS_TAGS contains UPOS. The tree uses indices into the sentence token layer.
+  (raw), `JapaneseLayers.ANALYSIS_TOKENS` (post-processed), and
+  `JapaneseLayers.DEPENDENCIES` when a tree is available.
+  POS_TAGS contains UPOS. The tree uses indices into TOKENS and ANALYSIS_TOKENS.
 
 An analyzer serializes calls to its parser and tokenizer. If passing a custom
 tokenizer or parser, do not share those instances across independently concurrent
@@ -313,8 +380,11 @@ Example console tree:
 
 The same hierarchy is available as nested XML. Each token is a child of
 its governing token. The `id` attribute preserves the original one-based
-token ID. `surface`, `upos` and `relation` hold the input word, tag and
-dependency label. The sentence text is included when available.
+token ID. `surface`, `lemma`, `upos` and `relation` hold the input word,
+lexical form, tag and dependency label. The sentence text is included when
+available. For example, a merged fullwidth number has `surface="３０"` and
+`lemma="30"`; a registered alias can have `surface="日本アイ・ビー・エム"`
+and `lemma="日本IBM"`.
 XML special characters and attribute whitespace are escaped.
 
 The independent formatter also works with native OpenNLP dependency samples
@@ -325,11 +395,13 @@ import nlp4j.opennlp.depparse.DependencyTreeFormatter;
 
 var sample = result.dependencySample().orElseThrow();
 String tree = DependencyTreeFormatter.toTree(sample);
-String xml = DependencyTreeFormatter.toXml(sample, result.text());
+String xml = DependencyTreeFormatter.toXml(sample, result.text(), result.lemmas());
 ```
 
 The one-argument `toXml(sample)` omits the original text because
-DependencySample does not store exact source whitespace. The formatter
+DependencySample does not store exact source whitespace. Both original
+formatter overloads omit the lemma attribute; supply lemmas explicitly to
+include them, as in the example above. The formatter
 expects UPOS tags and preserves the supplied labels. Siblings appear in
 original token order. These XML and tree formats are presentation formats;
 the native dependency tree remains the authoritative analysis.
@@ -352,6 +424,7 @@ The scripts supply the required JVM options. To run the new output examples:
 ```bat
 scripts\example.bat -Dexec.mainClass=nlp4j.opennlp.ja.Example07_DependencyTree
 scripts\example.bat -Dexec.mainClass=nlp4j.opennlp.ja.Example08_DependencyXml
+scripts\example.bat -Dexec.mainClass=nlp4j.opennlp.ja.Example12_NumericTokenMerger
 ```
 
 Examples explicitly opt into
@@ -372,6 +445,7 @@ package nlp4j.opennlp.ja and can also be run directly in Eclipse.
 | Example09_UserDictionary_Aliases_Builder | Register canonical spelling and aliases |
 | Example10_UserDictionary_Aliases_JSONL | Use a shared NLP4J Dictionary loaded from JSONL |
 | Example11_UserDictionary_Aliases_Entry | Build and register a shared DictionaryEntry with metadata |
+| Example12_NumericTokenMerger | Original UniDic tokens and merged numbers before parsing |
 
 ## Tests
 
@@ -379,7 +453,8 @@ package nlp4j.opennlp.ja and can also be run directly in Eclipse.
 mvn clean verify
 ```
 
-The default tests use a tiny MeCab-format fixture, the published GSD parser
+The default tests cover numeric runs, merging boundaries, raw/processed alignment,
+parser input and export formats. They use a tiny MeCab-format fixture, the published GSD parser
 models, synthetic dependency samples for tree/XML formatting, and tests of the
 shared dictionary and alias expansion API. No full UniDic data download is necessary.
 For a real-dictionary test,

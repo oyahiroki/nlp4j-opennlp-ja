@@ -37,6 +37,11 @@ class JapaneseAnalyzerTest {
                 米,0,0,100,名詞,普通名詞,一般
                 騒動,0,0,100,名詞,普通名詞,一般
                 開発,0,0,100,名詞,普通名詞,サ変可能
+                1,0,0,100,名詞,数詞,*,*,*,*,イチ,一
+                00,0,0,100,名詞,数詞,*,*,*,*,ゼロ,ゼロ-zero
+                ３,0,0,100,名詞,数詞,*,*,*,*,サン,三
+                ０,0,0,100,名詞,数詞,*,*,*,*,ゼロ,零
+                年,0,0,100,名詞,普通名詞,助数詞可能,*,*,*,ネン,年
                 """);
         if (user) Files.writeString(dir.resolve("user.csv"), "米騒動,0,0,-100,名詞,普通名詞,一般\n");
         return new LatticeTokenizer(MecabDictionary.load(dir));
@@ -59,7 +64,7 @@ class JapaneseAnalyzerTest {
         var r = JapaneseAnalyzer.builder().tokenizer(tokenizer(false)).build().analyze("私は本を読みます。");
         assertTrue(r.hasDependencyTree());
         assertEquals(nlp4j.opennlp.depparse.DependencyTreeFormatter.toTree(r.dependencySample().orElseThrow()), r.toTree());
-        assertEquals(nlp4j.opennlp.depparse.DependencyTreeFormatter.toXml(r.dependencySample().orElseThrow(), r.text()), r.toXml());
+        assertEquals(nlp4j.opennlp.depparse.DependencyTreeFormatter.toXml(r.dependencySample().orElseThrow(), r.text(), r.lemmas()), r.toXml());
         assertEquals(7, r.dependencyTree().size());
         assertEquals(-1, r.dependencyTree().headOf(r.dependencyTree().root()));
         assertArrayEquals(r.tokens(), r.dependencySample().orElseThrow().getTokens());
@@ -121,6 +126,68 @@ class JapaneseAnalyzerTest {
         var a = JapaneseAnalyzer.builder().tokenizer(tokenizer(false)).sahenPolicy(SahenPolicy.ALWAYS_VERB)
                 .dependencyParser(JapaneseGsdModel.createMaximumEntropyParser()).build();
         assertEquals(List.of("VERB"), a.analyze("開発").upos());
+    }
+
+    @Test void numericMergingIsOptInAndAlsoWorksWithoutParser() throws IOException {
+        var tokenizer = tokenizer(false);
+        var plain = JapaneseAnalyzer.builder().tokenizer(tokenizer).dependencyParsing(false).build();
+        var merged = JapaneseAnalyzer.builder().tokenizer(tokenizer).dependencyParsing(false)
+                .mergeNumericTokens(true).build();
+        assertArrayEquals(new String[]{"1", "00", "年"}, plain.analyze("100年").tokens());
+        var result = merged.analyze("100年");
+        assertArrayEquals(new String[]{"100", "年"}, result.tokens());
+        assertArrayEquals(new String[]{"NUM", "NOUN"}, result.tags());
+        assertArrayEquals(new String[]{"100", "年"}, result.lemmas());
+        assertEquals(List.of("1", "00", "年"),
+                result.rawTokens().stream().map(nlp4j.tokenize.Token::surface).toList());
+        assertEquals(List.of("一", "ゼロ-zero", "年"),
+                result.rawTokens().stream().map(nlp4j.tokenize.Token::lemma).toList());
+        assertEquals(3, result.rawMorphemes().size());
+        assertEquals(3, result.morphemes().size());
+        assertFalse(result.hasDependencyTree());
+        assertArrayEquals(new String[]{"３", "０", "年"}, merged.analyze("３ ０年").tokens());
+        assertArrayEquals(new String[]{"３０", "年"}, merged.analyze("３０年").tokens());
+        assertEquals("30", merged.analyze("３０年").lemma(0));
+        assertArrayEquals(new String[]{"1", "00", "年"},
+                JapaneseAnalyzer.builder().tokenizer(tokenizer).mergeNumericTokens(true)
+                    .mergeNumericTokens(false).dependencyParsing(false).build().analyze("100年").tokens());
+    }
+
+    @Test void parserAndAllExportsUseMergedTokenIndices() throws IOException {
+        var a = JapaneseAnalyzer.builder().tokenizer(tokenizer(false)).mergeNumericTokens(true)
+                .dependencyParser((words, tags) -> {
+                    assertArrayEquals(new String[]{"３０", "年", "。"}, words);
+                    assertArrayEquals(new String[]{"NUM", "NOUN", "PUNCT"}, tags);
+                    return DependencyTree.of(new int[]{1, -1, 1}, new String[]{"nummod", "root", "punct"});
+                }).build();
+        var r = a.analyze("３０年。");
+        assertEquals(4, r.rawMorphemes().size());
+        assertEquals(3, r.analysisTokens().size());
+        assertEquals(3, r.dependencyTree().size());
+        assertArrayEquals(r.tokens(), r.dependencySample().orElseThrow().getTokens());
+        assertEquals(0, r.absoluteSpan(0).getStart());
+        assertEquals(2, r.absoluteSpan(0).getEnd());
+        assertTrue(r.toConllu().contains("1\t３０\t30\tNUM\t名詞-数詞\t_\t2\tnummod\t_\tSpaceAfter=No"));
+        assertTrue(r.toTree().contains("３０ [NUM] (nummod)"));
+        assertTrue(r.toXml().contains("surface=\"３０\" lemma=\"30\" upos=\"NUM\" relation=\"nummod\""));
+        var doc = r.toDocument();
+        assertEquals(4, doc.get(JapaneseLayers.MORPHEMES).size());
+        assertEquals(3, doc.get(JapaneseLayers.ANALYSIS_TOKENS).size());
+        assertEquals("３０", doc.get(Layers.TOKENS).getFirst().value());
+        assertEquals("NUM", doc.get(Layers.POS_TAGS).getFirst().value());
+        assertEquals(r.analysisTokens().getFirst(), doc.get(JapaneseLayers.ANALYSIS_TOKENS).getFirst().value());
+        var second = a.analyzeText("３０年。３０年。").get(1);
+        assertEquals(4, second.startOffset());
+        assertEquals(4, second.absoluteSpan(0).getStart());
+        assertEquals(6, second.absoluteSpan(0).getEnd());
+    }
+
+    @Test void actualGsdParserAcceptsMergedTokens() throws IOException {
+        var r = JapaneseAnalyzer.builder().tokenizer(tokenizer(false)).mergeNumericTokens(true)
+                .build().analyze("100年。");
+        assertArrayEquals(new String[]{"100", "年", "。"}, r.tokens());
+        assertEquals(r.analysisTokens().size(), r.dependencyTree().size());
+        assertEquals(4, r.rawTokens().size());
     }
 
     @Test void rejectAmbiguousOptions() throws IOException {

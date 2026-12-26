@@ -76,7 +76,7 @@ class DependencyTreeFormatterTest {
         String special = "A&B<\"C\">'\t\r\n😀";
         var sample = new DependencySample(new String[]{special}, new String[]{"X&Y"},
                 DependencyTree.of(new int[]{-1}, new String[]{"root"}));
-        String xml = DependencyTreeFormatter.toXml(sample, special);
+        String xml = DependencyTreeFormatter.toXml(sample, special, new String[]{special});
         assertTrue(xml.contains("&amp;"));
         assertTrue(xml.contains("&quot;"));
         assertTrue(xml.contains("&#10;"));
@@ -84,6 +84,8 @@ class DependencyTreeFormatterTest {
         assertEquals(special, document.getAttribute("text"));
         Element token = (Element) document.getElementsByTagName("token").item(0);
         assertEquals(special, token.getAttribute("surface"));
+        assertEquals(special, token.getAttribute("lemma"));
+        assertThrows(IllegalArgumentException.class, () -> DependencyTreeFormatter.toXml(sample, special, new String[0]));
         assertEquals("X&Y", token.getAttribute("upos"));
         assertEquals(1, DependencyTreeFormatter.toTree(sample).lines().count());
     }
